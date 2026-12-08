@@ -3,7 +3,7 @@
 학생은 알림장에 할 일을 적고 조용한 도서관 장면에서 타이머로 공부 시간을 쌓으며, 선생님은 숙제와 공부 시간만 확인하는 모바일 우선 웹앱입니다. (Next.js + Supabase)
 
 ```mermaid
-flowchart LR
+flowchart TB
   A[요구·결정 문서<br/>PRD · DECISIONS] --> B[AI 에이전트 작업<br/>AGENTS.md · CLAUDE.md]
   B --> C{npm run verify}
   C --> C1[금지어 검사]
