@@ -20,6 +20,12 @@ test("가상 정원 시각 검토 자료는 무음·가상 친구와 미저장 �
   if (process.env.GENERATE_UI_PREVIEW === "1") {
     const styles = await Promise.all(["src/app/globals.css", "src/app/garden/garden.css"].map(path => readFile(path, "utf8")));
     await mkdir("artifacts/ui", { recursive: true });
-    await writeFile("artifacts/ui/garden-preview.html", `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${styles.join("\n").replace('@import "tailwindcss";', "")}</style></head><body>${content}</body></html>`);
+    // 언덕 화단 검사용: 꽃 23송이(잎 단계), 600송이(새싹 단계). 숫자는 꽃 수 규칙(2시간=1송이)으로 만든 가짜 누적 시간이다.
+    for (const [name, totalSeconds] of [["garden-hills-23", 23 * 7200 + 3600], ["garden-hills-600", 600 * 7200 + 1800]] as const) {
+      const body = renderToStaticMarkup(createElement("main", { className: "pilot-shell pilot-wide" },
+        createElement(GardenRoom, { initial: { session: null, totalSeconds, sharing: false, presentCount: 0, serverNow: "2026-11-04T00:00:00Z" }, plans: [] })));
+      await writeFile(`artifacts/ui/${name}.html`, `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${styles.join("\n").replace('@import "tailwindcss";', "")}</style></head><body>${body}</body></html>`);
+    }
+    await writeFile("artifacts/ui/garden-preview.html",`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${styles.join("\n").replace('@import "tailwindcss";', "")}</style></head><body>${content}</body></html>`);
   }
 });

@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { gardenCommand } from "@/app/garden/actions";
 import { LibraryScene } from "@/components/library-scene";
-import { FlowerBed, PlantArt, plantTitle } from "@/components/garden-plant";
+import { GardenHills, plantTitle } from "@/components/garden-hills";
 import { GardenToday } from "@/components/garden-today";
 import type { DayTask } from "@/lib/student-day";
 import { cheerFor } from "@/lib/cheers";
-import { focusSeconds, formatFocus, growth, MAX_FOCUS_SECONDS, type GardenCommand, type GardenState } from "@/lib/garden";
+import { focusSeconds, formatFocus, growth, MAX_FOCUS_SECONDS, shouldAutoSave, type GardenCommand, type GardenState } from "@/lib/garden";
 import { AUTO_PAUSE_KEY, isRunning, sendPauseBeacon, shouldResumeAfterReload } from "@/lib/garden-autopause";
 
 // 사이트 안 이동으로 정원 화면이 사라질 때 멈추는 예약. 개발 모드(StrictMode)의 '가짜 언마운트 후 즉시 다시 마운트'에서는
@@ -25,25 +25,29 @@ export function GardenRoom({ initial, plans, today = [], todayFailed = false }: 
   const baseline = useRef({ server: Date.parse(initial.serverNow), local: 0 });
   const busy = useRef(false);
   const startId = useRef<string | null>(null);
-  const run = useCallback(async (command: GardenCommand, session: string | null = null, selectedPlan: string | null = null, visible: boolean | null = null, quiet = false) => {
-    if (busy.current) return;
+  const run = useCallback(async (command: GardenCommand, session: string | null = null, selectedPlan: string | null = null, visible: boolean | null = null, quiet = false, doneMessage = ""): Promise<boolean | null> => {
+    // null = 다른 요청이 진행 중이라 이번 요청은 보내지 않음, true/false = 보낸 요청의 성공 여부.
+    if (busy.current) return null;
     busy.current = true;
     // Heartbeats share the same request lock: disable user controls while they run too.
     setPending(true);
     try {
       const result = await gardenCommand(command, session, selectedPlan, visible);
-      if (!result.data) { setConnection(false); setMessage(result.error ?? "연결 상태를 확인해주세요."); return; }
+      if (!result.data) { setConnection(false); setMessage(result.error ?? "연결 상태를 확인해주세요."); return false; }
       setState(result.data);
       baseline.current = { server: Date.parse(result.data.serverNow), local: performance.now() };
       setNow(baseline.current.server);
       setConnection(true);
-      if (!quiet) setMessage(command === "end" ? "공부 시간을 저장했어요. 오늘의 노력이 정원에 쌓였어요." : "저장된 상태를 확인했어요.");
+      if (doneMessage) setMessage(doneMessage);
+      else if (!quiet) setMessage(command === "end" ? "공부 시간을 저장했어요. 오늘의 노력이 정원에 쌓였어요." : "저장된 상태를 확인했어요.");
       // A lost start response can be recovered by status/heartbeat. Once that exact
       // session is confirmed, the next new session must receive a fresh retry key.
       if (command === "start" || (startId.current !== null && result.data.session?.id === startId.current)) startId.current = null;
+      return true;
     } catch {
       setConnection(false);
       setMessage("연결이 끊겨 결과를 확인하지 못했어요. 상태 새로고침 후 다시 시도해주세요.");
+      return false;
     } finally { busy.current = false; setPending(false); }
   }, []);
   useEffect(() => {
@@ -95,6 +99,20 @@ export function GardenRoom({ initial, plans, today = [], todayFailed = false }: 
     return () => window.clearTimeout(optOut);
   }, [initial.sharing, run]);
   const seconds = focusSeconds(state.session, now);
+  // 4시간 상한에 닿은 세션은 한 번만 자동 저장한다. 다른 요청과 겹쳐 못 보냈으면(null) 다음 초에 다시 시도한다.
+  const autoSaved = useRef<string | null>(null);
+  const autoSaveId = !pending && shouldAutoSave(state.session, seconds) ? state.session!.id : null;
+  useEffect(() => {
+    if (autoSaveId === null || autoSaved.current === autoSaveId) return;
+    autoSaved.current = autoSaveId;
+    let fired = false;
+    const timer = window.setTimeout(() => {
+      fired = true;
+      void run("end", autoSaveId, null, null, true, "4시간을 채워서 자동으로 저장했어요. 오늘의 노력이 정원에 쌓였어요.").then((sent) => { if (sent === null) autoSaved.current = null; });
+    }, 0);
+    // 보내기 전에 취소되면(개발 모드의 두 번 실행 등) 다음 실행에서 다시 보낼 수 있게 표시를 지운다.
+    return () => { window.clearTimeout(timer); if (!fired) autoSaved.current = null; };
+  }, [autoSaveId, run]);
   const plant = growth(state.totalSeconds + seconds);
   const realSeats = Math.min(40, state.presentCount);
   const virtualSeats = Math.min(friends, 40 - realSeats);
@@ -115,15 +133,14 @@ export function GardenRoom({ initial, plans, today = [], todayFailed = false }: 
           <button className="secondary-button" disabled={pending} onClick={() => void run("end", state.session!.id)}>공부 마치고 저장</button>
         </>}</div>
         {state.session?.status === "paused" && <p className="garden-rest-link"><Link href="/rest">쉬는 동안 숨 고르기 해볼까요? →</Link></p>}
-        {seconds >= MAX_FOCUS_SECONDS && <p role="status">한 번의 집중은 최대 4시간까지 기록돼요. 마치고 저장한 뒤 새로 시작해주세요.</p>}
+        {seconds >= MAX_FOCUS_SECONDS && <p role="status">4시간을 채웠어요. 자동으로 저장하고 있어요.</p>}
         <p role="status" className={connection ? "pilot-success" : "pilot-message"}>{pending ? "기록을 저장하고 있어요…" : message}</p>
         <button className="garden-refresh" disabled={pending} onClick={() => void run("status")}>상태 새로고침</button>
-        <p className="garden-footnote">새로고침해도 타이머는 이어져요. 다른 화면으로 가거나 이 페이지를 닫으면 자동으로 ‘쉬기’가 돼요. 화면 잠금이나 다른 앱을 쓰는 동안에는 계속 흘러요(앱을 강제로 닫으면 최대 4시간까지 흐를 수 있어요). 타이머 시간은 내가 누른 대로 기록돼요. 선생님은 오늘 접속 여부와 공부 시간만 볼 수 있어요.</p>
+        <p className="garden-footnote">새로고침해도 타이머는 이어져요. 다른 화면으로 가거나 이 페이지를 닫으면 자동으로 ‘쉬기’가 돼요. 화면 잠금이나 다른 앱을 쓰는 동안에는 계속 흘러요(앱을 강제로 닫으면 최대 4시간까지 흐를 수 있어요). 한 번에 4시간을 채우면 자동으로 저장돼요. 타이머 시간은 내가 누른 대로 기록돼요. 선생님은 오늘 접속 여부와 공부 시간만 볼 수 있어요.</p>
       </section>
       <section className="pilot-card garden-plant"><p className="garden-eyebrow">나의 작은 성취</p><h2>{plantTitle(plant.stage, plant.flowers)}</h2>
-        <PlantArt stage={plant.stage} level={plant.level} />
-        <FlowerBed flowers={plant.flowers} />
-        <p><strong>{Math.floor(state.totalSeconds / 60)}분</strong>의 집중을 저장했어요 · 꽃밭 {plant.flowers}송이{state.session ? " (지금 공부 중인 시간 포함)" : ""}</p><progress value={plant.progress} max={100} aria-label="다음 성장까지 남은 정도"/><p className="muted">다음 성장까지 {plant.minutesToNext}분 · 30분마다 자라고, 2시간이면 꽃이 피어요</p>{state.session && <p className="garden-footnote">지금 공부 중인 시간도 미리 보여줘요. ‘공부 마치고 저장’을 눌러야 식물에 남아요.</p>}
+        <GardenHills flowers={plant.flowers} stage={plant.stage} />
+        <p><strong>{Math.floor(state.totalSeconds / 60)}분</strong>의 집중을 저장했어요 · 꽃 {plant.flowers}송이{state.session ? " (지금 공부 중인 시간 포함)" : ""}</p><progress value={plant.progress} max={100} aria-label="다음 성장까지 남은 정도"/><p className="muted">다음 성장까지 {plant.minutesToNext}분 · 30분마다 새싹이 자라고, 2시간이면 꽃으로 피어 화단에 심어져요</p>{state.session && <p className="garden-footnote">지금 공부 중인 시간도 미리 보여줘요. ‘공부 마치고 저장’을 눌러야 식물에 남아요.</p>}
       </section>
     </div>
     <section className="pilot-card garden-community"><div className="section-heading"><div><p className="garden-eyebrow">함께 머무는 정원</p><h2>조용히, 함께 공부해요</h2></div></div>

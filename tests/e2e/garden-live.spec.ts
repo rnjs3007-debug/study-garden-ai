@@ -68,3 +68,38 @@ test("실제 DB: 정원 시작·일시정지·새로고침·재개·종료", asy
 
   }
 });
+
+test("실제 DB: 4시간을 채우면 자동으로 저장", async ({ page }) => {
+  test.setTimeout(90000);
+  const email = process.env.RLS_TEST_A_EMAIL;
+  const password = process.env.RLS_TEST_A_PASSWORD;
+  test.skip(!email || !password, "미실행: 가상 학생 A 환경변수가 필요합니다.");
+  // 브라우저 시계만 앞으로 감는다. 서버는 실제 경과 시간(몇 초)만 저장하므로 테스트 기록은 짧게 남는다.
+  await page.clock.install();
+  await page.goto("/login");
+  await page.getByLabel("이메일", { exact: true }).fill(email!);
+  await page.getByLabel("비밀번호", { exact: true }).fill(password!);
+  await page.getByRole("button", { name: "로그인", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "나의 알림장" })).toBeVisible({ timeout: 15000 });
+  await page.goto("/garden");
+  const ready = page.getByRole("heading", { name: "나의 공부정원", exact: true });
+  const unavailable = page.getByRole("heading", { name: "정원을 준비하고 있어요", exact: true });
+  await expect(ready.or(unavailable)).toBeVisible();
+  test.skip(await unavailable.isVisible(), "미실행: 정원 migration/저장소가 아직 준비되지 않았습니다.");
+  // 이미 진행 중인 세션이 있으면 건드리지 않고 실패한다.
+  await expect(page.getByRole("button", { name: "공부 시작", exact: true })).toBeVisible();
+  try {
+    await page.getByRole("button", { name: "공부 시작", exact: true }).click();
+    await expect(page.getByRole("button", { name: "잠깐 쉬기", exact: true })).toBeEnabled();
+    await page.clock.fastForward("04:00:01");
+    await expect(page.getByText("4시간을 채워서 자동으로 저장했어요.", { exact: false })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("button", { name: "공부 시작", exact: true })).toBeEnabled();
+  } finally {
+    await page.goto("/garden");
+    const finish = page.getByRole("button", { name: "공부 마치고 저장", exact: true });
+    if (await finish.isVisible()) {
+      await finish.click();
+      await expect(page.getByRole("button", { name: "공부 시작", exact: true })).toBeEnabled();
+    }
+  }
+});
