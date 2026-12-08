@@ -13,7 +13,8 @@ const expectedNode = (await import("node:fs")).readFileSync(".nvmrc", "utf8").tr
 const nodeMismatch = process.version !== `v${expectedNode}`;
 if (nodeMismatch) console.warn(`[verify] 경고: 현재 Node ${process.version}, 프로젝트 기준 v${expectedNode}(.nvmrc). .nvmrc 버전의 Node로 맞춘 뒤 다시 실행하세요.`);
 
-for (const step of ["check:forbidden", "lint", "typecheck", "test", "build"]) {
+const steps = ["check:forbidden", "lint", "typecheck", "test", "build"];
+for (const step of steps) {
   console.log(`\n[verify] ${step}`);
   const start = Date.now();
   let output = "";
@@ -33,5 +34,5 @@ for (const step of ["check:forbidden", "lint", "typecheck", "test", "build"]) {
   results.push({ step, exitCode: result, durationMs: Date.now() - start });
   if (result !== 0) { process.exitCode = 1; break; }
 }
-await writeFile(path.join(directory, "summary.json"), JSON.stringify({ startedAt: stamp, node: process.version, expectedNode: `v${expectedNode}`, nodeMismatch, results, passed: results.length === 4 && results.every((result) => result.exitCode === 0) }, null, 2));
+await writeFile(path.join(directory, "summary.json"), JSON.stringify({ startedAt: stamp, node: process.version, expectedNode: `v${expectedNode}`, nodeMismatch, results, passed: results.length === steps.length && results.every((result) => result.exitCode === 0) }, null, 2));
 console.log(`\n[verify] Logs: ${directory}`);
